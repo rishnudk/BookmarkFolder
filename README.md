@@ -70,3 +70,26 @@ Gmail, Drive, YouTube, Meet, Calendar, Sheets, Gemini
 ## ⭐ If you like BookmarkFolder
 
 Give the repo a **star** 🌟 on GitHub — it helps a lot!
+
+
+## ☁️ Firebase Cloud Backup (optional)
+
+You can now back up and restore your bookmarks using Firebase so reinstalling the extension won’t lose your data.
+
+1. Create a Firebase project
+2. Enable **Authentication → Email/Password**
+3. Enable **Firestore Database** (start in test mode while developing)
+4. Open the new tab page and enter:
+   - Firebase Web API Key
+   - Firebase Project ID
+5. Sign up / sign in from the sidebar panel
+6. Use **Backup to Cloud** and **Restore from Cloud**
+
+### Firestore document path used
+`bookmarkfolderUsers/{firebaseLocalUserId}`
+
+Each document stores:
+- `data` (stringified JSON payload)
+- `updatedAt` (unix timestamp in ms)
+
+> Security note: set Firestore security rules so users can only read/write their own doc.

@@ -10,12 +10,16 @@ let openFolders = {};
 let dragSourceTile = null;
 let dragPlaceholder = null;
 
+let firebaseConfigState = { apiKey: "", projectId: "" };
+let firebaseAuthState = { idToken: "", localId: "", email: "" };
+let lastUpdatedAt = Date.now();
+
 // ---------------------------------------------------------
 // LOAD EVERYTHING
 // ---------------------------------------------------------
 function loadAll() {
 
-  chrome.storage.sync.get(["bookmarks", "folders", "openFolders"], res => {
+  chrome.storage.sync.get(["bookmarks", "folders", "openFolders", "firebaseConfig", "firebaseAuth", "lastUpdatedAt"], async res => {
 
     const raw = res.bookmarks || [];
 
@@ -35,11 +39,18 @@ function loadAll() {
       }
     });
 
-    chrome.storage.sync.set({ bookmarks, folders, openFolders });
+    firebaseConfigState = res.firebaseConfig || { apiKey: "", projectId: "" };
+    lastUpdatedAt = res.lastUpdatedAt || Date.now();
+    firebaseAuthState = res.firebaseAuth || { idToken: "", localId: "", email: "" };
+
+    chrome.storage.sync.set({ bookmarks, folders, openFolders, firebaseConfig: firebaseConfigState, firebaseAuth: firebaseAuthState, lastUpdatedAt });
 
     renderFolders();
     populateFolderSelect();
     renderGoogleApps();
+    initializeCloudUI();
+
+    await restoreFromCloud(false);
   });
 }
 loadAll();
@@ -48,7 +59,9 @@ loadAll();
 // SAVE ALL
 // ---------------------------------------------------------
 function saveAll() {
-  chrome.storage.sync.set({ bookmarks, folders, openFolders });
+  lastUpdatedAt = Date.now();
+  chrome.storage.sync.set({ bookmarks, folders, openFolders, firebaseConfig: firebaseConfigState, firebaseAuth: firebaseAuthState, lastUpdatedAt });
+  backupToCloud(false);
 }
 
 // ---------------------------------------------------------
@@ -583,4 +596,199 @@ function renderGoogleApps() {
     item.addEventListener("click", () => window.location.href = app.url);
     div.appendChild(item);
   });
+}
+
+
+// ---------------------------------------------------------
+// FIREBASE CLOUD BACKUP (REST API)
+// ---------------------------------------------------------
+function initializeCloudUI() {
+  const apiKeyInput = document.getElementById("firebaseApiKey");
+  const projectIdInput = document.getElementById("firebaseProjectId");
+  const emailInput = document.getElementById("authEmail");
+  const passwordInput = document.getElementById("authPassword");
+
+  if (!apiKeyInput || !projectIdInput) return;
+
+  apiKeyInput.value = firebaseConfigState.apiKey || "";
+  projectIdInput.value = firebaseConfigState.projectId || "";
+  emailInput.value = firebaseAuthState.email || "";
+
+  apiKeyInput.addEventListener("change", () => {
+    firebaseConfigState.apiKey = apiKeyInput.value.trim();
+    persistCloudState();
+    setCloudStatus("Firebase config updated.");
+  });
+
+  projectIdInput.addEventListener("change", () => {
+    firebaseConfigState.projectId = projectIdInput.value.trim();
+    persistCloudState();
+    setCloudStatus("Firebase config updated.");
+  });
+
+  document.getElementById("signUpBtn")?.addEventListener("click", () => authWithFirebase("signUp"));
+  document.getElementById("signInBtn")?.addEventListener("click", () => authWithFirebase("signInWithPassword"));
+  document.getElementById("signOutBtn")?.addEventListener("click", signOutFirebase);
+  document.getElementById("backupNowBtn")?.addEventListener("click", () => backupToCloud(true));
+  document.getElementById("restoreNowBtn")?.addEventListener("click", () => restoreFromCloud(true));
+
+  updateCloudStatusFromState();
+}
+
+function persistCloudState() {
+  chrome.storage.sync.set({ firebaseConfig: firebaseConfigState, firebaseAuth: firebaseAuthState });
+}
+
+function setCloudStatus(message, isError = false) {
+  const status = document.getElementById("cloudStatus");
+  if (!status) return;
+  status.textContent = message;
+  status.style.color = isError ? "#fca5a5" : "#93c5fd";
+}
+
+function updateCloudStatusFromState() {
+  if (firebaseAuthState.email) {
+    setCloudStatus(`Connected as ${firebaseAuthState.email}`);
+  } else {
+    setCloudStatus("Not connected");
+  }
+}
+
+function cloudConfigReady() {
+  return Boolean(firebaseConfigState.apiKey && firebaseConfigState.projectId);
+}
+
+function cloudAuthReady() {
+  return Boolean(firebaseAuthState.idToken && firebaseAuthState.localId);
+}
+
+function cloudPayload() {
+  return {
+    bookmarks,
+    folders,
+    openFolders,
+    updatedAt: lastUpdatedAt
+  };
+}
+
+async function authWithFirebase(mode) {
+  const email = document.getElementById("authEmail")?.value.trim();
+  const password = document.getElementById("authPassword")?.value.trim();
+
+  if (!cloudConfigReady()) return setCloudStatus("Add Firebase API Key + Project ID first.", true);
+  if (!email || !password) return setCloudStatus("Enter email and password.", true);
+
+  try {
+    const endpoint = `https://identitytoolkit.googleapis.com/v1/accounts:${mode}?key=${firebaseConfigState.apiKey}`;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, returnSecureToken: true })
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || "Authentication failed");
+
+    firebaseAuthState = { idToken: data.idToken, localId: data.localId, email: data.email || email };
+    persistCloudState();
+    updateCloudStatusFromState();
+    await restoreFromCloud(false);
+  } catch (err) {
+    setCloudStatus(`Auth failed: ${err.message}`, true);
+  }
+}
+
+function signOutFirebase() {
+  firebaseAuthState = { idToken: "", localId: "", email: "" };
+  persistCloudState();
+  updateCloudStatusFromState();
+}
+
+function cloudDocumentUrl() {
+  return `https://firestore.googleapis.com/v1/projects/${firebaseConfigState.projectId}/databases/(default)/documents/bookmarkfolderUsers/${firebaseAuthState.localId}`;
+}
+
+async function backupToCloud(showMessage = true) {
+  if (!cloudConfigReady() || !cloudAuthReady()) {
+    if (showMessage) setCloudStatus("Cloud backup skipped: sign in first.", true);
+    return;
+  }
+
+  try {
+    const payload = cloudPayload();
+    const body = {
+      fields: {
+        data: { stringValue: JSON.stringify(payload) },
+        updatedAt: { integerValue: String(payload.updatedAt) }
+      }
+    };
+
+    const res = await fetch(cloudDocumentUrl(), {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${firebaseAuthState.idToken}`
+      },
+      body: JSON.stringify(body)
+    });
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || "Backup failed");
+
+    if (showMessage) setCloudStatus("Backup complete.");
+  } catch (err) {
+    setCloudStatus(`Backup failed: ${err.message}`, true);
+  }
+}
+
+async function restoreFromCloud(showMessage = true) {
+  if (!cloudConfigReady() || !cloudAuthReady()) {
+    if (showMessage) setCloudStatus("Cloud restore skipped: sign in first.", true);
+    return;
+  }
+
+  try {
+    const res = await fetch(cloudDocumentUrl(), {
+      headers: { Authorization: `Bearer ${firebaseAuthState.idToken}` }
+    });
+
+    if (res.status === 404) {
+      if (showMessage) setCloudStatus("No cloud backup found yet.");
+      return;
+    }
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || "Restore failed");
+
+    const encoded = data.fields?.data?.stringValue;
+    if (!encoded) {
+      if (showMessage) setCloudStatus("Cloud document is empty.", true);
+      return;
+    }
+
+    const cloud = JSON.parse(encoded);
+    const localUpdatedAt = Number(lastUpdatedAt || 0);
+    const cloudUpdatedAt = Number(cloud.updatedAt || 0);
+
+    if (cloudUpdatedAt < localUpdatedAt) {
+      if (showMessage) setCloudStatus("Local data is newer than cloud.");
+      return;
+    }
+
+    bookmarks = Array.isArray(cloud.bookmarks) ? cloud.bookmarks : [];
+    folders = Array.isArray(cloud.folders) && cloud.folders.length ? cloud.folders : ["Default"];
+    openFolders = cloud.openFolders && typeof cloud.openFolders === "object" ? cloud.openFolders : {};
+
+    folders.forEach(f => {
+      if (openFolders[f] === undefined) openFolders[f] = f === "Default";
+    });
+
+    saveAll();
+    renderFolders();
+    populateFolderSelect();
+
+    if (showMessage) setCloudStatus("Restore complete.");
+  } catch (err) {
+    setCloudStatus(`Restore failed: ${err.message}`, true);
+  }
 }

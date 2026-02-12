@@ -24,6 +24,29 @@
     <div class="sidebar">
       <h2>Google Apps</h2>
       <div id="googleApps" class="apps"></div>
+
+      <div class="cloud-panel">
+        <h3>Firebase Backup</h3>
+
+        <input id="firebaseApiKey" type="text" placeholder="Firebase Web API Key">
+        <input id="firebaseProjectId" type="text" placeholder="Firebase Project ID">
+
+        <input id="authEmail" type="email" placeholder="Email">
+        <input id="authPassword" type="password" placeholder="Password">
+
+        <div class="cloud-actions">
+          <button id="signUpBtn" class="small-btn">Sign Up</button>
+          <button id="signInBtn" class="small-btn">Sign In</button>
+          <button id="signOutBtn" class="small-btn">Sign Out</button>
+        </div>
+
+        <div class="cloud-actions">
+          <button id="backupNowBtn" class="small-btn">Backup to Cloud</button>
+          <button id="restoreNowBtn" class="small-btn">Restore from Cloud</button>
+        </div>
+
+        <p id="cloudStatus" class="cloud-status">Not connected</p>
+      </div>
     </div>
 
   </div> <!-- END CONTAINER -->

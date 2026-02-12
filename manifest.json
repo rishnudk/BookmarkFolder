@@ -2,10 +2,14 @@
   "manifest_version": 3,
   "name": "Rishnu Dk-custom bookmark tab",
   "version": "1.0",
-
-  "permissions": ["storage"],
-
+  "permissions": [
+    "storage"
+  ],
   "chrome_url_overrides": {
     "newtab": "newtab.html"
-  }
+  },
+  "host_permissions": [
+    "https://identitytoolkit.googleapis.com/*",
+    "https://firestore.googleapis.com/*"
+  ]
 }
