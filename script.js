@@ -493,39 +493,53 @@ document.getElementById("saveBtn").addEventListener("click", saveBookmark);
 
 async function saveBookmark() {
   const name = nameInput.value.trim();
-  const url = urlInput.value.trim();
+  let url = urlInput.value.trim();
   const newFolderName = newFolderInput.value.trim();
   let folderId = folderSelect.value;
 
   if (!name || !url) return;
 
-  if (newFolderName && !newFolderInput.classList.contains("hidden")) {
-    let existing = folders.find(f => f.title === newFolderName);
-    if (!existing) {
-      const newFolder = await chrome.bookmarks.create({ parentId: rootFolderId, title: newFolderName });
-      openFolders[newFolder.id] = true;
-      await chrome.storage.sync.set({ openFolders });
-      folderId = newFolder.id;
+  // Ensure URL has a protocol, otherwise chrome.bookmarks.create fails silently
+  if (!/^https?:\/\//i.test(url) && !url.startsWith('chrome://') && !url.startsWith('edge://')) {
+    url = 'https://' + url;
+  }
+
+  try {
+    if (newFolderName && !newFolderInput.classList.contains("hidden")) {
+      let existing = folders.find(f => f.title === newFolderName);
+      if (!existing) {
+        const newFolder = await chrome.bookmarks.create({ parentId: String(rootFolderId), title: newFolderName });
+        openFolders[newFolder.id] = true;
+        await chrome.storage.sync.set({ openFolders });
+        folderId = String(newFolder.id);
+      } else {
+        folderId = String(existing.id);
+      }
+    }
+
+    if (!folderId && folders.length > 0) {
+      folderId = String(folders[0].id);
+    }
+
+    if (editingId) {
+      await chrome.bookmarks.update(String(editingId), { title: name, url });
+      const b = bookmarks.find(bm => String(bm.id) === String(editingId));
+      if (b && String(b.folderId) !== String(folderId)) {
+        await chrome.bookmarks.move(String(editingId), { parentId: String(folderId) });
+      }
     } else {
-      folderId = existing.id;
+      await chrome.bookmarks.create({ parentId: String(folderId), title: name, url });
     }
-  }
 
-  if (editingId) {
-    await chrome.bookmarks.update(editingId, { title: name, url });
-    const b = bookmarks.find(bm => bm.id === editingId);
-    if (b && b.folderId !== folderId) {
-      await chrome.bookmarks.move(editingId, { parentId: folderId });
-    }
-  } else {
-    await chrome.bookmarks.create({ parentId: folderId, title: name, url });
+    modal.classList.add("hidden");
+    newFolderInput.value = "";
+    newFolderInput.classList.add("hidden");
+    
+    await loadAll();
+  } catch (error) {
+    alert("Error saving bookmark: " + error.message);
+    console.error("Save bookmark error:", error);
   }
-
-  modal.classList.add("hidden");
-  newFolderInput.value = "";
-  newFolderInput.classList.add("hidden");
-  
-  await loadAll();
 }
 
 // ---------------------------------------------------------
