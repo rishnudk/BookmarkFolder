@@ -11,15 +11,6 @@
 
     <!-- LEFT SECTION -->
     <div class="left">
-      <div class="top-bar">
-        <h1>Bookmarks</h1>
-        <div style="display: flex; gap: 8px;">
-          <input type="file" id="importFile" accept=".json" class="hidden" style="display:none;">
-          <button id="importBtn" class="action-btn">Import</button>
-          <button id="exportBtn" class="action-btn">Export</button>
-          <button id="openModalBtn">+ Add</button>
-        </div>
-      </div>
 
       <!-- Folders + bookmarks will be rendered here -->
       <div id="bookmarkGrid"></div>
@@ -27,7 +18,10 @@
 
     <!-- RIGHT SIDEBAR -->
     <div class="sidebar">
-      <h2>Google Apps</h2>
+      <div class="sidebar-header">
+        <h2>Google Apps</h2>
+        <button id="openModalBtn">+ Add</button>
+      </div>
       <div id="googleApps" class="apps"></div>
     </div>
 

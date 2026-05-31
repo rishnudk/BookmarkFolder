@@ -73,32 +73,6 @@ body::before {
   }
 }
 
-.top-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 16px;
-  padding: 0;
-  position: sticky;
-  top: 0;
-  z-index: 100;
-  background: rgba(26, 31, 58, 0.8);
-  backdrop-filter: blur(10px);
-  padding: 12px 16px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.top-bar h1 {
-  font-size: 20px;
-  font-weight: 700;
-  background: linear-gradient(135deg, #a78bfa 0%, #ec4899 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-}
 
 #openModalBtn {
   background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
@@ -167,8 +141,7 @@ body::before {
   margin: 12px 0 10px 0;
   padding: 8px 12px;
   background: rgba(255, 255, 255, 0.03);
-  backdrop-filter: blur(10px);
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.05);
   cursor: pointer;
   transition: all 0.3s ease;
@@ -435,8 +408,14 @@ body::before {
   }
 }
 
-.sidebar h2 {
+.sidebar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   margin-bottom: 16px;
+}
+
+.sidebar h2 {
   font-size: 18px;
   font-weight: 600;
   background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
@@ -697,10 +676,9 @@ body::before {
 }
 
 @media (max-width: 640px) {
-  .top-bar h1 {
+  .sidebar-header h2 {
     font-size: 28px;
   }
-  
   .modal-content {
     width: 90%;
     padding: 24px;
