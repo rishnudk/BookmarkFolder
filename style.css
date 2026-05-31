@@ -227,8 +227,8 @@ body::before {
    =================================== */
 .folder-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(85px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(65px, 1fr));
+  gap: 10px;
   padding: 4px 8px 12px 8px;
   transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
   max-height: 2000px;
@@ -275,12 +275,8 @@ body::before {
 }
 
 .icon-wrap {
-  width: 56px;
-  height: 56px;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(139, 92, 246, 0.15) 100%);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 16px;
+  width: 40px;
+  height: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -288,31 +284,10 @@ body::before {
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   cursor: pointer;
   position: relative;
-  overflow: hidden;
-}
-
-.icon-wrap::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(135deg, rgba(255,255,255,0.1) 0%, transparent 100%);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.icon-wrap:hover::before {
-  opacity: 1;
 }
 
 .icon-wrap:hover {
-  transform: translateY(-3px) scale(1.06);
-  box-shadow: 
-    0 10px 30px rgba(99, 102, 241, 0.3),
-    0 0 0 1px rgba(255, 255, 255, 0.1);
-  border-color: rgba(139, 92, 246, 0.4);
+  transform: translateY(-3px) scale(1.1);
 }
 
 .icon-wrap img {
@@ -327,7 +302,7 @@ body::before {
   color: #cbd5e1;
   margin-top: 4px;
   line-height: 1.2;
-  max-width: 85px;
+  max-width: 65px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -422,9 +397,9 @@ body::before {
 }
 
 .tile-placeholder {
-  width: 85px;
-  height: 85px;
-  border-radius: 16px;
+  width: 65px;
+  height: 75px;
+  border-radius: 12px;
   background: rgba(139, 92, 246, 0.1);
   border: 2px dashed rgba(139, 92, 246, 0.4);
   animation: pulse 1.5s ease-in-out infinite;
@@ -717,7 +692,7 @@ body::before {
   }
   
   .folder-grid {
-    grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
   }
 }
 
@@ -732,12 +707,12 @@ body::before {
   }
   
   .folder-grid {
-    grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+    gap: 12px;
   }
   
   .icon-wrap {
-    width: 60px;
-    height: 60px;
+    width: 44px;
+    height: 44px;
   }
 }

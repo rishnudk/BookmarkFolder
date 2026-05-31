@@ -265,7 +265,7 @@ function renderFolders() {
 
       tile.innerHTML = `
         <div class="icon-wrap">
-          <img src="${b.icon}" width="26" onerror="this.onerror=null; this.src='default.png';">
+          <img src="${b.icon}" width="32" onerror="this.onerror=null; this.src='default.png';">
         </div>
         <div class="tile-name">${b.name}</div>
         <svg class="dots" width="20" height="20" viewBox="0 0 24 24">
