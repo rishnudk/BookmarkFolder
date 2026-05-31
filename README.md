@@ -1,7 +1,7 @@
 #  BookmarkFolder — A Customizable New Tab Bookmark Dashboard (Chrome Extension)
 
 BookmarkFolder is a fully customizable **New Tab replacement** for Chrome.  
-It lets you organize bookmarks into folders, drag & drop, rename, reorder, and manage them visually — all stored using Chrome Sync.
+It lets you organize bookmarks into folders, drag & drop, rename, reorder, and manage them visually — all stored natively in your browser's bookmarks inside a dedicated 'DK Custom Tab' folder.
 
 This project was built to replace cluttered bookmark bars with a clean and fast dashboard.
 
@@ -14,6 +14,10 @@ This project was built to replace cluttered bookmark bars with a clean and fast 
 
 
 ## ✨ Features
+
+### 📂 Native Bookmark Integration
+- Bookmarks are safely stored and synced natively in your browser's Bookmark Manager under the **DK Custom Tab** folder.
+- Edits made in the new tab page sync directly with your browser's built-in bookmarks.
 
 ### 📁 Folder System  
 - Create unlimited folders  
@@ -52,7 +56,8 @@ Gmail, Drive, YouTube, Meet, Calendar, Sheets, Gemini
 
 - **Vanilla JavaScript (no frameworks)**  
 - **Chrome Extensions API (Manifest V3)**  
-- **Chrome Storage Sync**  
+- **Chrome Bookmarks API** (Native bookmark storage)
+- **Chrome Storage Sync** (UI state storage)  
 - **HTML + CSS**  
 
 ---
