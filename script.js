@@ -1,55 +1,135 @@
-
-
 // ---------------------------------------------------------
 // GLOBAL STATE
 // ---------------------------------------------------------
 let bookmarks = [];
-let folders = ["Default"];
-let editingIndex = null;
+let folders = []; // { id, title }
+let editingId = null;
 let openFolders = {};
 let dragSourceTile = null;
 let dragPlaceholder = null;
 
+const ROOT_FOLDER_TITLE = "DK Custom Tab";
+let rootFolderId = null;
+
 // ---------------------------------------------------------
 // LOAD EVERYTHING
 // ---------------------------------------------------------
-function loadAll() {
-
-  chrome.storage.sync.get(["bookmarks", "folders", "openFolders"], res => {
-
-    const raw = res.bookmarks || [];
-
-    bookmarks = raw
-      .filter(b => b && typeof b === "object")
-      .map(b => ({
-        ...b,
-        id: b.id || crypto.randomUUID()
-      }));
-
-    folders = res.folders || ["Default"];
+async function loadAll() {
+  try {
+    const res = await chrome.storage.sync.get(["openFolders"]);
     openFolders = res.openFolders || {};
 
-    folders.forEach(f => {
-      if (openFolders[f] === undefined) {
-        openFolders[f] = f === "Default";
+    const searchRes = await chrome.bookmarks.search({ title: ROOT_FOLDER_TITLE });
+    
+    let root = searchRes.find(b => b.url === undefined && b.title === ROOT_FOLDER_TITLE);
+    if (!root) {
+      root = await chrome.bookmarks.create({ title: ROOT_FOLDER_TITLE });
+    }
+    rootFolderId = root.id;
+
+    const tree = await chrome.bookmarks.getSubTree(rootFolderId);
+    
+    folders = [];
+    bookmarks = [];
+
+    const rootChildren = tree[0].children || [];
+    
+    let defaultFolder = rootChildren.find(c => c.url === undefined && c.title === "Default");
+    if (!defaultFolder) {
+      defaultFolder = await chrome.bookmarks.create({ parentId: rootFolderId, title: "Default" });
+      rootChildren.push({ ...defaultFolder, children: [] });
+    }
+
+    // --- MIGRATION BLOCK: Import old bookmarks from sync storage ---
+    const oldStorage = await chrome.storage.sync.get(["bookmarks", "folders", "migratedToBookmarks"]);
+    if (!oldStorage.migratedToBookmarks && oldStorage.bookmarks && oldStorage.bookmarks.length > 0) {
+      console.log("Migrating old bookmarks to native Chrome bookmarks...");
+      
+      const oldFolders = oldStorage.folders || ["Default"];
+      const folderIdMap = {};
+      
+      for (const fName of oldFolders) {
+        let existing = rootChildren.find(c => c.url === undefined && c.title === fName);
+        if (!existing) {
+          existing = await chrome.bookmarks.create({ parentId: rootFolderId, title: fName });
+          rootChildren.push({ ...existing, children: [] });
+        }
+        folderIdMap[fName] = existing.id;
+      }
+      
+      for (const bm of oldStorage.bookmarks) {
+        if (!bm.name || !bm.url) continue;
+        const fName = bm.folder || "Default";
+        const pId = folderIdMap[fName] || defaultFolder.id;
+        
+        await chrome.bookmarks.create({
+          parentId: pId,
+          title: bm.name,
+          url: bm.url
+        });
+      }
+      
+      await chrome.storage.sync.set({ migratedToBookmarks: true });
+      
+      // Refresh the tree after migration
+      const freshTree = await chrome.bookmarks.getSubTree(rootFolderId);
+      rootChildren.length = 0;
+      rootChildren.push(...(freshTree[0].children || []));
+    }
+    // --- END MIGRATION BLOCK ---
+
+    // Move any bookmarks mistakenly placed in the root directly to 'Default' folder
+    for (const child of rootChildren) {
+      if (child.url !== undefined) {
+        await chrome.bookmarks.move(child.id, { parentId: defaultFolder.id });
+      }
+    }
+
+    // Refresh tree if we moved things
+    const freshTree = await chrome.bookmarks.getSubTree(rootFolderId);
+    const freshChildren = freshTree[0].children || [];
+
+    freshChildren.forEach(child => {
+      if (child.url === undefined) {
+        folders.push({ id: child.id, title: child.title });
+        if (openFolders[child.id] === undefined) {
+          openFolders[child.id] = child.title === "Default";
+        }
+        
+        if (child.children) {
+          child.children.forEach(bm => {
+            if (bm.url) {
+              bookmarks.push({
+                id: bm.id,
+                name: bm.title,
+                url: bm.url,
+                folderId: child.id,
+                icon: favicon(bm.url),
+                index: bm.index
+              });
+            }
+          });
+        }
       }
     });
 
-    chrome.storage.sync.set({ bookmarks, folders, openFolders });
+    await chrome.storage.sync.set({ openFolders });
+
+    folders.sort((a, b) => {
+      if (a.title === "Default") return -1;
+      if (b.title === "Default") return 1;
+      return a.title.localeCompare(b.title);
+    });
 
     renderFolders();
     populateFolderSelect();
     renderGoogleApps();
-  });
+  } catch (error) {
+    console.error("Error loading bookmarks:", error);
+  }
 }
-loadAll();
 
-// ---------------------------------------------------------
-// SAVE ALL
-// ---------------------------------------------------------
-function saveAll() {
-  chrome.storage.sync.set({ bookmarks, folders, openFolders });
-}
+loadAll();
 
 // ---------------------------------------------------------
 // UTILS
@@ -64,13 +144,17 @@ function favicon(url) {
 
 function groupBookmarks() {
   const map = {};
-  folders.forEach(f => (map[f] = []));
+  folders.forEach(f => (map[f.id] = []));
 
   bookmarks.forEach(b => {
-    const f = b.folder || "Default";
-    if (!map[f]) map[f] = [];
-    map[f].push(b);
+    if (!map[b.folderId]) map[b.folderId] = [];
+    map[b.folderId].push(b);
   });
+  
+  Object.keys(map).forEach(folderId => {
+    map[folderId].sort((a, b) => (a.index || 0) - (b.index || 0));
+  });
+  
   return map;
 }
 
@@ -85,29 +169,27 @@ document.addEventListener("click", e => {
 });
 
 // ---------------------------------------------------------
-// RENDER UI WITH LOGS
+// RENDER UI
 // ---------------------------------------------------------
 function renderFolders() {
-
   const container = document.getElementById("bookmarkGrid");
   container.innerHTML = "";
 
   const grouped = groupBookmarks();
 
-  Object.keys(grouped).forEach(folder => {
+  folders.forEach(folderObj => {
+    const folderId = folderObj.id;
+    const folderTitle = folderObj.title;
+    const items = grouped[folderId] || [];
 
-    const items = grouped[folder];
-
-    // FOLDER HEADER
     const header = document.createElement("div");
     header.className = "folder-header";
-
     header.innerHTML = `
       <svg class="folder-arrow" viewBox="0 0 24 24">
         <path fill="white" d="M8 5l8 7-8 7z"></path>
       </svg>
-      <span class="folder-name">${folder}</span>
-      <button class="delete-folder-btn" data-folder="${folder}">
+      <span class="folder-name">${folderTitle}</span>
+      <button class="delete-folder-btn" data-folder="${folderId}">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
           <path d="M3 6h18" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round"/>
           <path d="M8 6V4h8v2" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round"/>
@@ -119,34 +201,30 @@ function renderFolders() {
     `;
     container.appendChild(header);
 
-    // DELETE folder
-    header.querySelector(".delete-folder-btn").addEventListener("click", e => {
+    header.querySelector(".delete-folder-btn").addEventListener("click", async e => {
       e.stopPropagation();
-      if (folder === "Default") return alert("Cannot delete Default folder.");
+      if (folderTitle === "Default") return alert("Cannot delete Default folder.");
 
-      const ok = confirm(`Delete folder "${folder}" and its bookmarks?`);
+      const ok = confirm(`Delete folder "${folderTitle}" and its bookmarks?`);
       if (!ok) return;
 
-      deleteFolder(folder);
+      await deleteFolder(folderId);
     });
 
-    // RENAME folder
     header.querySelector(".folder-name").addEventListener("click", e => {
       e.stopPropagation();
-      renameFolder(folder);
+      renameFolder(folderId, folderTitle);
     });
 
-    // GRID
     const grid = document.createElement("div");
     grid.className = "folder-grid";
-    grid.dataset.folder = folder;
+    grid.dataset.folder = folderId;
 
-    if (!openFolders[folder]) {
+    if (!openFolders[folderId]) {
       grid.classList.add("collapsed");
       header.querySelector(".folder-arrow").style.transform = "rotate(-90deg)";
     }
 
-    // Collapse toggle
     header.addEventListener("click", e => {
       if (e.target.closest(".folder-name") || e.target.closest(".delete-folder-btn")) return;
 
@@ -155,41 +233,31 @@ function renderFolders() {
         ? "rotate(-90deg)"
         : "rotate(0deg)";
 
-      openFolders[folder] = !isCollapsed;
+      openFolders[folderId] = !isCollapsed;
       chrome.storage.sync.set({ openFolders });
     });
 
-    // ADD GRID-LEVEL DRAG LISTENERS (CRITICAL FIX)
     grid.addEventListener("dragover", handleGridDragOver);
     grid.addEventListener("drop", handleGridDrop);
 
-    // Draggable folder header drop-zone
     header.addEventListener("dragover", e => {
       e.preventDefault();
       header.classList.add("folder-drop-target");
     });
-
     header.addEventListener("dragleave", () => {
       header.classList.remove("folder-drop-target");
     });
-
-    header.addEventListener("drop", e => {
+    header.addEventListener("drop", async e => {
       e.preventDefault();
       header.classList.remove("folder-drop-target");
       if (!dragSourceTile) return;
 
-      const draggedBookmark = bookmarks.find(b => b.id === dragSourceTile.dataset.id);
-      if (draggedBookmark) {
-        draggedBookmark.folder = folder;
-      }
-
-      saveAll();
-      renderFolders();
+      const draggedId = dragSourceTile.dataset.id;
+      await chrome.bookmarks.move(draggedId, { parentId: folderId });
+      await loadAll();
     });
 
-    // TILES
     items.forEach(b => {
-
       const tile = document.createElement("div");
       tile.className = "tile";
       tile.draggable = true;
@@ -197,50 +265,39 @@ function renderFolders() {
 
       tile.innerHTML = `
         <div class="icon-wrap">
-          <img src="${b.icon}" width="26"
-            onerror="this.onerror=null; this.src='default.png';">
+          <img src="${b.icon}" width="26" onerror="this.onerror=null; this.src='default.png';">
         </div>
-
         <div class="tile-name">${b.name}</div>
-
         <svg class="dots" width="20" height="20" viewBox="0 0 24 24">
           <circle cx="12" cy="5" r="2"></circle>
           <circle cx="12" cy="12" r="2"></circle>
           <circle cx="12" cy="19" r="2"></circle>
         </svg>
-
         <div class="menu">
           <button class="menu-btn edit-btn">Edit</button>
           <button class="menu-btn delete-btn">Delete</button>
         </div>
       `;
 
-      // Click bookmark → open URL
       tile.querySelector(".icon-wrap").addEventListener("click", () => {
         window.location.href = b.url;
       });
 
-      // Options menu
       tile.querySelector(".dots").addEventListener("click", e => {
         e.stopPropagation();
         closeAllMenus();
         tile.querySelector(".menu").style.display = "flex";
       });
 
-      // Edit bookmark
       tile.querySelector(".edit-btn").addEventListener("click", () => {
-        editingIndex = bookmarks.indexOf(b);
-        openModal(b.name, b.url, b.folder);
+        editingId = b.id;
+        openModal(b.name, b.url, b.folderId);
       });
 
-      // Delete bookmark
-      tile.querySelector(".delete-btn").addEventListener("click", () => {
-        bookmarks.splice(bookmarks.indexOf(b), 1);
-        saveAll();
-        renderFolders();
+      tile.querySelector(".delete-btn").addEventListener("click", async () => {
+        await chrome.bookmarks.remove(b.id);
+        await loadAll();
       });
-
-      // Add DRAG LISTENERS
 
       tile.addEventListener("dragstart", handleDragStart);
       tile.addEventListener("dragover", handleDragOver);
@@ -255,30 +312,22 @@ function renderFolders() {
 }
 
 // ---------------------------------------------------------
-// DRAG + DROP (FIXED VERSION)
+// DRAG + DROP
 // ---------------------------------------------------------
 function handleDragStart(e) {
-
   dragSourceTile = this;
-
   dragPlaceholder = document.createElement("div");
   dragPlaceholder.className = "tile-placeholder";
   dragPlaceholder.style.height = `${this.offsetHeight}px`;
-
   this.classList.add("dragging");
 }
 
-
 function handleDragOver(e) {
   e.preventDefault();
-
   const grid = this.parentElement;
   if (!dragPlaceholder) return;
-
   const rect = this.getBoundingClientRect();
   const isAfter = e.clientY > rect.top + rect.height / 2;
-
-  // Insert placeholder instead of the real tile
   if (isAfter) {
     grid.insertBefore(dragPlaceholder, this.nextSibling);
   } else {
@@ -286,133 +335,92 @@ function handleDragOver(e) {
   }
 }
 
-
-function handleDrop(e) {
+async function handleDrop(e) {
   e.preventDefault();
-
   if (!dragSourceTile) return;
 
   const grid = this.parentElement;
-  const folder = grid.dataset.folder;
+  const newFolderId = grid.dataset.folder;
 
-  // Insert dragged tile where placeholder is
   if (dragPlaceholder && dragPlaceholder.parentElement) {
     grid.insertBefore(dragSourceTile, dragPlaceholder);
   }
 
-  // Remove placeholder
   dragPlaceholder?.remove();
   dragPlaceholder = null;
 
-  // Update bookmark folder if moved to different folder
-  const draggedBookmark = bookmarks.find(b => b.id === dragSourceTile.dataset.id);
-  if (draggedBookmark) {
-    draggedBookmark.folder = folder;
-  }
+  const draggedId = dragSourceTile.dataset.id;
+  const tiles = [...grid.querySelectorAll(".tile")];
+  const newIndex = tiles.indexOf(dragSourceTile);
 
-  // Reorder bookmarks based on DOM order
-  const ids = [...grid.querySelectorAll(".tile")].map(el => el.dataset.id);
-
-  const folderItems = bookmarks.filter(b => b.folder === folder);
-
-  const reordered = ids
-    .map(id => bookmarks.find(b => b.id === id))
-    .filter(Boolean);
-
-  const others = bookmarks.filter(b => b.folder !== folder);
-
-  bookmarks = [...others, ...reordered];
-
-  saveAll();
-  renderFolders();
+  await chrome.bookmarks.move(draggedId, { parentId: newFolderId, index: newIndex });
+  await loadAll();
 }
 
-// NEW: Handle dragover on grid (allows drop on empty space)
 function handleGridDragOver(e) {
   e.preventDefault();
-
   if (!dragPlaceholder || !dragSourceTile) return;
-
-  // If dragging over empty space, append placeholder to end
   const tiles = [...this.querySelectorAll(".tile:not(.dragging)")];
   if (tiles.length === 0) {
     this.appendChild(dragPlaceholder);
   }
 }
 
-// NEW: Handle drop on grid (allows drop on empty space)
-function handleGridDrop(e) {
+async function handleGridDrop(e) {
   e.preventDefault();
-
   if (!dragSourceTile) return;
 
   const grid = this;
-  const folder = grid.dataset.folder;
+  const newFolderId = grid.dataset.folder;
 
-  // Insert dragged tile where placeholder is, or at the end
   if (dragPlaceholder && dragPlaceholder.parentElement === grid) {
     grid.insertBefore(dragSourceTile, dragPlaceholder);
   } else {
     grid.appendChild(dragSourceTile);
   }
 
-  // Remove placeholder
   dragPlaceholder?.remove();
   dragPlaceholder = null;
 
-  // Update bookmark folder
-  const draggedBookmark = bookmarks.find(b => b.id === dragSourceTile.dataset.id);
-  if (draggedBookmark) {
-    draggedBookmark.folder = folder;
-  }
+  const draggedId = dragSourceTile.dataset.id;
+  const tiles = [...grid.querySelectorAll(".tile")];
+  const newIndex = tiles.indexOf(dragSourceTile);
 
-  // Reorder bookmarks based on DOM order
-  const ids = [...grid.querySelectorAll(".tile")].map(el => el.dataset.id);
-
-  const folderItems = bookmarks.filter(b => b.folder === folder);
-  const reordered = ids
-    .map(id => bookmarks.find(b => b.id === id))
-    .filter(Boolean);
-
-  const others = bookmarks.filter(b => b.folder !== folder);
-  bookmarks = [...others, ...reordered];
-
-  saveAll();
-  renderFolders();
+  await chrome.bookmarks.move(draggedId, { parentId: newFolderId, index: newIndex });
+  await loadAll();
 }
 
-
 function handleDragEnd(e) {
-
   this.classList.remove("dragging");
-
   if (dragPlaceholder) {
     dragPlaceholder.remove();
     dragPlaceholder = null;
   }
-
   dragSourceTile = null;
 }
-
 
 // ---------------------------------------------------------
 // POPULATE FOLDER SELECT
 // ---------------------------------------------------------
-function populateFolderSelect(selected = "Default") {
-  
+function populateFolderSelect(selectedId = null) {
   const select = document.getElementById("folderSelect");
   if (!select) return;
   
   select.innerHTML = "";
   
-  folders.forEach(folder => {
+  folders.forEach(folderObj => {
     const option = document.createElement("option");
-    option.value = folder;
-    option.textContent = folder;
+    option.value = folderObj.id;
+    option.textContent = folderObj.title;
     select.appendChild(option);
   });
   
-  select.value = selected;
+  if (selectedId) {
+    select.value = selectedId;
+  } else if (folders.length > 0) {
+    const def = folders.find(f => f.title === "Default");
+    select.value = def ? def.id : folders[0].id;
+  }
 }
 
 // ---------------------------------------------------------
@@ -426,20 +434,21 @@ const newFolderInput = document.getElementById("newFolderInput");
 const addFolderBtn = document.getElementById("addFolderBtn");
 
 document.getElementById("openModalBtn").addEventListener("click", () => {
-  editingIndex = null;
-  openModal("", "", "Default");
+  editingId = null;
+  const def = folders.find(f => f.title === "Default");
+  openModal("", "", def ? def.id : null);
 });
 
 document.getElementById("cancelBtn").addEventListener("click", () => {
   modal.classList.add("hidden");
 });
 
-function openModal(name, url, folder) {
+function openModal(name, url, folderId) {
   nameInput.value = name;
   urlInput.value = url;
   newFolderInput.classList.add("hidden");
   newFolderInput.value = "";
-  populateFolderSelect(folder);
+  populateFolderSelect(folderId);
   modal.classList.remove("hidden");
 }
 
@@ -448,27 +457,31 @@ addFolderBtn.addEventListener("click", () => {
   newFolderInput.focus();
 });
 
-// ENTER → add folder
-newFolderInput.addEventListener("keydown", e => {
+newFolderInput.addEventListener("keydown", async e => {
   if (e.key !== "Enter") return;
 
-  const name = newFolderInput.value.trim();
-  if (!name) return;
+  const title = newFolderInput.value.trim();
+  if (!title) return;
 
-  if (!folders.includes(name)) {
-    folders.push(name);
-    openFolders[name] = true; // expanded by default
-    saveAll();
+  let existing = folders.find(f => f.title === title);
+  let newFolderId;
+  if (!existing) {
+    const newFolder = await chrome.bookmarks.create({ parentId: rootFolderId, title });
+    openFolders[newFolder.id] = true;
+    await chrome.storage.sync.set({ openFolders });
+    folders.push({ id: newFolder.id, title: newFolder.title });
+    newFolderId = newFolder.id;
+  } else {
+    newFolderId = existing.id;
   }
 
-  populateFolderSelect(name);
+  populateFolderSelect(newFolderId);
   renderFolders();
 
   newFolderInput.value = "";
   newFolderInput.classList.add("hidden");
 });
 
-// ENTER inside modal = Save bookmark
 modal.addEventListener("keydown", e => {
   if (e.key === "Enter" && newFolderInput.classList.contains("hidden")) {
     e.preventDefault();
@@ -478,91 +491,73 @@ modal.addEventListener("keydown", e => {
 
 document.getElementById("saveBtn").addEventListener("click", saveBookmark);
 
-function saveBookmark() {
+async function saveBookmark() {
   const name = nameInput.value.trim();
   const url = urlInput.value.trim();
-  
-  // Check if user typed a new folder name
   const newFolderName = newFolderInput.value.trim();
-  let folder = folderSelect.value;
+  let folderId = folderSelect.value;
 
   if (!name || !url) return;
 
-  // If new folder name exists, create it and use it
   if (newFolderName && !newFolderInput.classList.contains("hidden")) {
-    if (!folders.includes(newFolderName)) {
-      folders.push(newFolderName);
-      openFolders[newFolderName] = true;
+    let existing = folders.find(f => f.title === newFolderName);
+    if (!existing) {
+      const newFolder = await chrome.bookmarks.create({ parentId: rootFolderId, title: newFolderName });
+      openFolders[newFolder.id] = true;
+      await chrome.storage.sync.set({ openFolders });
+      folderId = newFolder.id;
+    } else {
+      folderId = existing.id;
     }
-    folder = newFolderName;
   }
 
-  const entry = { 
-    name, 
-    url, 
-    folder, 
-    icon: favicon(url),
-    id: editingIndex !== null ? bookmarks[editingIndex].id : crypto.randomUUID()
-  };
+  if (editingId) {
+    await chrome.bookmarks.update(editingId, { title: name, url });
+    const b = bookmarks.find(bm => bm.id === editingId);
+    if (b && b.folderId !== folderId) {
+      await chrome.bookmarks.move(editingId, { parentId: folderId });
+    }
+  } else {
+    await chrome.bookmarks.create({ parentId: folderId, title: name, url });
+  }
 
-  if (editingIndex === null) bookmarks.push(entry);
-  else bookmarks[editingIndex] = entry;
-
-  saveAll();
-  renderFolders();
   modal.classList.add("hidden");
-  
-  // Reset new folder input
   newFolderInput.value = "";
   newFolderInput.classList.add("hidden");
+  
+  await loadAll();
 }
 
 // ---------------------------------------------------------
 // DELETE + RENAME FOLDER
 // ---------------------------------------------------------
-function deleteFolder(name) {
-  folders = folders.filter(f => f !== name);
-  delete openFolders[name];
-
-  bookmarks = bookmarks.filter(b => b.folder !== name);
-
-  saveAll();
-  renderFolders();
-  populateFolderSelect();
+async function deleteFolder(id) {
+  await chrome.bookmarks.removeTree(id);
+  delete openFolders[id];
+  await chrome.storage.sync.set({ openFolders });
+  await loadAll();
 }
 
-function renameFolder(oldName) {
-  const newName = prompt("Rename folder:", oldName);
-  if (!newName || newName.trim() === oldName) return;
+async function renameFolder(id, oldTitle) {
+  const newTitle = prompt("Rename folder:", oldTitle);
+  if (!newTitle || newTitle.trim() === oldTitle) return;
 
-  const trimmed = newName.trim();
-  if (folders.includes(trimmed)) {
+  const trimmed = newTitle.trim();
+  if (folders.find(f => f.title === trimmed)) {
     alert("Already exists.");
     return;
   }
 
-  folders = folders.map(f => (f === oldName ? trimmed : f));
-  bookmarks = bookmarks.map(b =>
-    b.folder === oldName ? { ...b, folder: trimmed } : b
-  );
-
-  // move open state
-  openFolders[trimmed] = openFolders[oldName];
-  delete openFolders[oldName];
-
-  saveAll();
-  renderFolders();
-  populateFolderSelect(trimmed);
+  await chrome.bookmarks.update(id, { title: trimmed });
+  await loadAll();
 }
 
 // ---------------------------------------------------------
 // GOOGLE APPS
 // ---------------------------------------------------------
 function renderGoogleApps() {
-  
   const div = document.getElementById("googleApps");
   if (!div) return;
-  
   div.innerHTML = "";
 
   const apps = [
@@ -582,5 +577,91 @@ function renderGoogleApps() {
     item.innerHTML = `<img src="${iconUrl}" width="20"><span>${app.name}</span>`;
     item.addEventListener("click", () => window.location.href = app.url);
     div.appendChild(item);
+  });
+}
+
+// ---------------------------------------------------------
+// IMPORT / EXPORT (MANUAL BACKUP)
+// ---------------------------------------------------------
+const exportBtn = document.getElementById("exportBtn");
+const importBtn = document.getElementById("importBtn");
+const importFile = document.getElementById("importFile");
+
+if (exportBtn) {
+  exportBtn.addEventListener("click", async () => {
+    // Generate a backup of the current tree
+    const tree = await chrome.bookmarks.getSubTree(rootFolderId);
+    const dataStr = JSON.stringify(tree[0], null, 2);
+    const blob = new Blob([dataStr], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `bookmark_backup_${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+}
+
+if (importBtn) {
+  importBtn.addEventListener("click", () => importFile.click());
+}
+
+if (importFile) {
+  importFile.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      try {
+        const backupData = JSON.parse(event.target.result);
+        
+        if (!backupData.children) {
+          throw new Error("Invalid backup format");
+        }
+
+        // Warning to user
+        const ok = confirm("This will import folders/bookmarks from the backup into your current setup. Proceed?");
+        if (!ok) return;
+
+        console.log("Importing...");
+        for (const child of backupData.children) {
+          if (child.url === undefined) {
+            // It's a folder, create it or find it
+            let existingFolder = folders.find(f => f.title === child.title);
+            let targetFolderId;
+            
+            if (!existingFolder) {
+              const newF = await chrome.bookmarks.create({ parentId: rootFolderId, title: child.title });
+              targetFolderId = newF.id;
+            } else {
+              targetFolderId = existingFolder.id;
+            }
+
+            // Create bookmarks inside
+            if (child.children) {
+              for (const bm of child.children) {
+                if (bm.url) {
+                  await chrome.bookmarks.create({
+                    parentId: targetFolderId,
+                    title: bm.title,
+                    url: bm.url
+                  });
+                }
+              }
+            }
+          }
+        }
+        
+        alert("Import successful!");
+        await loadAll();
+        
+      } catch (err) {
+        alert("Failed to parse backup file: " + err.message);
+      }
+      importFile.value = ""; // Reset file input
+    };
+    reader.readAsText(file);
   });
 }

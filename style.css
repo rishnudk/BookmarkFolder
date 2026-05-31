@@ -135,8 +135,26 @@ body::before {
   box-shadow: 0 6px 25px rgba(99, 102, 241, 0.5);
 }
 
-#openModalBtn:active {
+#openModalBtn:active, .action-btn:active {
   transform: translateY(0);
+}
+
+.action-btn {
+  background: rgba(99, 102, 241, 0.15);
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  color: #c7d2fe;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  transition: all 0.3s ease;
+}
+
+.action-btn:hover {
+  background: rgba(99, 102, 241, 0.25);
+  border-color: rgba(99, 102, 241, 0.5);
+  transform: translateY(-2px);
 }
 
 /* ===================================

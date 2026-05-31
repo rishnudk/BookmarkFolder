@@ -3,7 +3,7 @@
   "name": "Rishnu Dk-custom bookmark tab",
   "version": "1.0",
 
-  "permissions": ["storage"],
+  "permissions": ["storage", "bookmarks"],
 
   "chrome_url_overrides": {
     "newtab": "newtab.html"
